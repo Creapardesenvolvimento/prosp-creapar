@@ -119,3 +119,11 @@ def test_apify_fora_do_ar_ao_criar(logged_client, apify_fake):
     busca_id = criar(logged_client)
     assert buscar(busca_id).status == BuscaStatus.ERRO
     assert "Apify inacessível" in logged_client.get(f"/buscas/{busca_id}").text
+
+
+def test_busca_so_sem_site_pela_tela(logged_client, apify_fake):
+    assert "Só empresas sem site" in logged_client.get("/buscas").text
+    busca_id = criar(logged_client, so_sem_site="1")
+    assert buscar(busca_id).so_sem_site is True
+    assert "só empresas sem site" in logged_client.get(f"/buscas/{busca_id}").text
+    assert buscar(criar(logged_client, termo="barbearia", confirmar="1")).so_sem_site is False

@@ -70,6 +70,9 @@
         {% for c in campanhas %}<option value="{{ c.id }}">{{ c.nome }} ({{ c.status }})</option>{% endfor %}
       </select>
     </label>
+    <label class="check"><input type="checkbox" name="so_sem_site" value="1"> Só empresas sem site
+      <small>Descarta quem já tem site próprio (Instagram e Linktree não contam).</small>
+    </label>
     <button type="submit">Adicionar ao plano</button>
   </form>
 
@@ -80,7 +83,7 @@
     <tbody>
       {% for item in ab.itens %}
       <tr>
-        <td>{{ item.termo }} — {{ item.cidade }}</td>
+        <td>{{ item.termo }} — {{ item.cidade }}{% if item.so_sem_site %} <small class="muted">· só sem site</small>{% endif %}</td>
         <td>{{ item.limite }}</td>
         <td>{% set c = campanhas|selectattr("id", "equalto", item.campanha_id)|first %}{{ c.nome if c else "campanha encerrada" }}</td>
         <td>{% if item.busca %}<a href="/buscas/{{ item.busca.id }}">buscado em {{ item.buscado_em.strftime("%d/%m") }}</a>

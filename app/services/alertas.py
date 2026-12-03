@@ -47,3 +47,32 @@ def avisar_chip(db: Session, numero: WhatsappNumber, tipo: str, situacao: str, a
         logger.warning("não consegui avisar sobre o número", extra={"numero_id": numero.id, "erro": str(exc)})
         return False
     return True
+
+
+def mensagem_lead_para_time(lead) -> str:
+    topou = (lead.handoff_motivo or "").upper().startswith("TOPOU")
+    linhas = [f"{'🔥 *Lead topou*' if topou else '🙋 *Lead para o time*'}: {lead.nome}"]
+    if lead.categoria or lead.cidade:
+        linhas.append(" · ".join(p for p in (lead.categoria, lead.cidade) if p))
+    linhas.append(f"WhatsApp: {lead.telefone}")
+    if lead.handoff_motivo:
+        linhas.append(f"Motivo: {lead.handoff_motivo}")
+    linhas.append("A IA parou de responder: continue a conversa pelo número que falou com ele.")
+    return "\n".join(linhas)
+
+
+def avisar_lead_para_time(db: Session, lead) -> bool:
+    """A IA passou o lead para o time: avisa o WhatsApp de notificações (uma vez por passagem). True se avisou."""
+    from app.services.agenda import enviar_whatsapp
+    from app.services.idempotency import register_event
+
+    telefone = config_sistema.valores(db)["notificar_telefone"]
+    if not telefone or lead.ia_ativa:
+        return False
+    chave = f"{lead.id}:{(lead.handoff_motivo or '')[:80]}"
+    with db.begin_nested():
+        if not register_event(db, "lead-para-time", chave):
+            return False
+        if enviar_whatsapp(db, telefone, mensagem_lead_para_time(lead), "lead-para-time", lead_id=lead.id) is None:
+            raise EvolutionError(None, "nenhum número conectado")  # desfaz o registro e a tarefa tenta de novo
+    return True

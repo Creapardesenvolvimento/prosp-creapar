@@ -8,7 +8,7 @@
 {% else %}
 <p><a href="/buscas">← Buscas</a></p>
 <h1>{{ busca.rotulo }}</h1>
-<p class="muted">Até {{ busca.limite }} empresas · teto de gasto no Apify: US$ {{ "%.2f"|format(custo_maximo) }}</p>
+<p class="muted">Até {{ busca.limite }} empresas · teto de gasto no Apify: US$ {{ "%.2f"|format(custo_maximo) }}{% if busca.so_sem_site %} · só empresas sem site{% endif %}</p>
 {% endif %}
 {% if erro_acao %}<p class="erro">{{ erro_acao }}</p>{% endif %}
 

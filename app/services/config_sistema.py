@@ -97,6 +97,9 @@ CAMPOS = [
     Campo("pitch_em_sequencia", "Inteligência artificial", "Mandar Interesse, Desejo e Ação em sequência", "simnao",
           "Depois que o lead responde a Atenção, as três etapas saem uma atrás da outra, com poucos segundos entre elas. "
           "Desligado: uma etapa por resposta do lead."),
+    Campo("acao_passar_para_time", "Inteligência artificial", "Na Ação, passar o lead para o time em vez de agendar reunião", "simnao",
+          "Para vendas que fecham pelo WhatsApp: quando o lead topa, a IA para, avisa o WhatsApp de notificações e "
+          "alguém do time continua a conversa. Desligado: a IA marca uma reunião na agenda dos vendedores."),
     Campo("ia_espera_segundos", "Inteligência artificial", "Esperar antes de responder (segundos)", "inteiro",
           "Junta as mensagens que o lead manda em sequência numa resposta só.", 3, 120),
 ]
@@ -161,6 +164,7 @@ def padroes() -> dict:
         "avisar_vendedor": True,
         "resumo_automatico": False,
         "resumo_hora": "08:00",
+        "acao_passar_para_time": False,
     }
 
 

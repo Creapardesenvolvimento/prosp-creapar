@@ -82,11 +82,14 @@ def adicionar_plano(
     cidades: str = Form(""),
     limite: int = Form(100),
     campanha_id: str = Form(""),
+    so_sem_site: str = Form(""),
     db: Session = Depends(get_db),
 ):
     campanha = db.get(Campanha, int(campanha_id)) if campanha_id.isdigit() else None
     try:
-        novos = abastecimento.adicionar_ao_plano(db, termo=termo, cidades=cidades, limite=limite, campanha=campanha)
+        novos = abastecimento.adicionar_ao_plano(
+            db, termo=termo, cidades=cidades, limite=limite, campanha=campanha, so_sem_site=bool(so_sem_site)
+        )
     except AbastecimentoError as exc:
         db.rollback()
         return _voltar(erro=str(exc))

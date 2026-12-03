@@ -154,7 +154,7 @@ def classificar(db: Session, lead: Lead) -> None:
         "termo_da_busca": busca.termo if busca else None,
     }
     instrucao = (
-        "Classifique a empresa abaixo para uma prospecção de produtos de limpeza profissional.\n"
+        f"Classifique a empresa abaixo para a prospecção da {config_sistema.valores(db)['empresa_nome']}.\n"
         f"Segmentos possíveis: {', '.join(nomes) or 'nenhum cadastrado'}.\n"
         + (f"O segmento já foi definido como \"{lead.segmento}\"; repita-o.\n" if lead.segmento else "")
         + "Porte: pequeno (operação familiar ou uma unidade simples), medio (equipe maior, mais movimento), "
@@ -275,6 +275,13 @@ FERRAMENTAS = [
 ]
 
 
+def ferramentas(db: Session) -> list[dict]:
+    """Sem agenda quando a venda fecha com o time: a IA não tem como marcar reunião."""
+    if config_sistema.valores(db)["acao_passar_para_time"]:
+        return [f for f in FERRAMENTAS if f["name"] not in ("consultar_horarios", "agendar_reuniao")]
+    return FERRAMENTAS
+
+
 def desqualificar(lead: Lead, motivo: str = "") -> None:
     """Tira o lead da prospecção de vez: a IA para e ele nunca mais recebe primeira mensagem nem follow-up."""
     lead.status = LeadStatus.DESQUALIFICADO
@@ -306,7 +313,7 @@ def _historico(db: Session, lead: Lead) -> tuple[str, list[dict]]:
     return abertura, conversa
 
 
-def instrucao_da_vez(etapa: str, pitch_em_sequencia: bool) -> str:
+def instrucao_da_vez(etapa: str, pitch_em_sequencia: bool, passar_para_time: bool = False) -> str:
     """O que a IA deve entregar nesta resposta, dita de forma explícita (o modelo tende a adiantar etapas)."""
     if etapa == Etapa.ATENCAO:
         return ("NESTA RESPOSTA: entregue só a Atenção, em UMA mensagem, e pare para o lead responder. "
@@ -316,6 +323,9 @@ def instrucao_da_vez(etapa: str, pitch_em_sequencia: bool) -> str:
         return ("NESTA RESPOSTA: é a hora do pitch. Entregue Interesse, Desejo e Ação de uma vez, em TRÊS mensagens curtas "
                 "na lista `mensagens`, nessa ordem; a última termina com o convite/pergunta da Ação (etapa = acao). "
                 "Se o lead fez uma pergunta, responda-a no começo da primeira mensagem.")
+    if etapa == Etapa.ACAO and passar_para_time:
+        return ("NESTA RESPOSTA: o roteiro já chegou à Ação. Tire as dúvidas e trate as objeções até o lead topar; "
+                "quando ele topar, passe para o time (veja \"Etapa Ação\"). Uma mensagem por resposta do lead.")
     if etapa == Etapa.ACAO:
         return ("NESTA RESPOSTA: o roteiro já chegou à Ação. Conduza para a reunião: tire dúvidas, consulte os horários "
                 "e agende. Uma mensagem por resposta do lead.")
@@ -328,6 +338,7 @@ def montar_sistema(db: Session, lead: Lead, abertura: str) -> str:
     campanha = db.get(Campanha, lead.campanha_id) if lead.campanha_id else None
     etapa = lead.etapa or Etapa.ATENCAO
     em_sequencia = bool(v["pitch_em_sequencia"]) and etapa == Etapa.INTERESSE
+    para_time = bool(v["acao_passar_para_time"])
     agora = datetime.now(timezone.utc).astimezone(agenda.regras_padrao().tz)
 
     partes = [
@@ -350,11 +361,22 @@ def montar_sistema(db: Session, lead: Lead, abertura: str) -> str:
             f"\nRoteiro para {roteiro['segmento']}, porte {ROTULO_PORTE.get(roteiro['porte'], roteiro['porte'])} "
             f"(foco: {roteiro['foco'] or 'geral'}). Siga as etapas na ordem:\n" + "\n".join(linhas)
         )
-        partes.append("\n" + instrucao_da_vez(etapa, bool(v["pitch_em_sequencia"])))
+        partes.append("\n" + instrucao_da_vez(etapa, bool(v["pitch_em_sequencia"]), para_time))
     elif campanha and campanha.oferta:
-        partes.append(f"\nOferta: {campanha.oferta}. Entenda a necessidade do lead e convide para uma conversa com o time.")
+        convite = "e conduza até ele topar" if para_time else "e convide para uma conversa com o time"
+        partes.append(f"\nOferta: {campanha.oferta}. Entenda a necessidade do lead {convite}.")
     if campanha and campanha.prompt_agente:
         partes.append(f"\nInstruções da campanha:\n{campanha.prompt_agente}")
+    if para_time:
+        acao = f"""Etapa Ação (a venda fecha com o time, pelo WhatsApp):
+- Não marque reunião. Quando o lead topar (aceitar a proposta, pedir para fazer, pedir a prévia ou perguntar como paga),
+  chame passar_para_humano com motivo começando por "TOPOU:" e um resumo curto (o que ele quer, objeções, o que já foi combinado),
+  e mensagem_ao_lead avisando que alguém do time da {v['empresa_nome']} já continua por aqui.
+- Preço, condições e prazos: use só os que estão na oferta e nas instruções da campanha."""
+    else:
+        acao = """Etapa Ação e agendamento:
+- Para marcar a conversa, chame consultar_horarios e ofereça as duas sugestões. Quando o lead escolher, chame agendar_reuniao e confirme dia, hora e o link.
+- Em agendar_reuniao, escreva em observacoes um resumo curto para o vendedor: o que interessou o lead, queixas ou objeções e o porte."""
     partes.append(
         f"""
 Porte: o roteiro acima é do porte estimado ({ROTULO_PORTE.get(lead.porte, lead.porte or "pequeno")}). Se o lead disser algo que mostre
@@ -368,12 +390,10 @@ Como escrever:
 - Se o lead der pistas do tamanho da empresa (unidades, funcionários, volume), chame atualizar_porte antes de responder.
 - Se perguntarem se você é um robô, seja honesta: diga que é a assistente virtual da {v['empresa_nome']} e ofereça falar com alguém do time.
 
-Etapa Ação e agendamento:
-- Para marcar a conversa, chame consultar_horarios e ofereça as duas sugestões. Quando o lead escolher, chame agendar_reuniao e confirme dia, hora e o link.
-- Em agendar_reuniao, escreva em observacoes um resumo curto para o vendedor: o que interessou o lead, queixas ou objeções e o porte.
+{acao}
 
 Quando passar para humano (chame passar_para_humano):
-- pedido de preço detalhado, tabela ou orçamento;
+- pedido de preço, tabela ou orçamento que a oferta e as instruções da campanha não respondem;
 - irritação, reclamação ou ameaça;
 - dúvida técnica ou assunto fora do escopo que você não sabe responder com segurança;
 - pedido para falar com uma pessoa.
@@ -463,7 +483,7 @@ def conversar(db: Session, lead: Lead) -> str:
 
     for _ in range(MAX_PASSOS):
         try:
-            response = ia.chamar(model=ia.modelo(db), max_tokens=2000, system=sistema, tools=FERRAMENTAS, messages=mensagens)
+            response = ia.chamar(model=ia.modelo(db), max_tokens=2000, system=sistema, tools=ferramentas(db), messages=mensagens)
         except IAError as exc:
             logger.error("IA indisponível; lead passado para humano", extra={"lead_id": lead.id, "erro": str(exc)})
             passar_para_humano(db, lead, f"IA indisponível: {exc}")

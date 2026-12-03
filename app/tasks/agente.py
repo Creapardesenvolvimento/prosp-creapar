@@ -9,7 +9,7 @@ from app.integrations import chatwoot
 from app.integrations.chatwoot import ChatwootError
 from app.integrations.evolution import EvolutionError
 from app.models import Lead, WhatsappNumber
-from app.services import agente, mensagens
+from app.services import agente, alertas, mensagens
 from app.services.agenda import utc
 from app.tasks.agenda import avisar_vendedor
 from app.tenancy import usar_cliente
@@ -52,7 +52,21 @@ def responder_lead(self, lead_id: int, agora: str | None = None) -> str:
         avisar_vendedor.delay(reuniao_id)
     if resultado == "humano":
         rotular_conversa.delay(lead_id, "humano")
+        avisar_time.delay(lead_id)
     return resultado
+
+
+@celery_app.task(name="agente.avisar_time", autoretry_for=(EvolutionError,), retry_backoff=30, max_retries=5)
+def avisar_time(lead_id: int) -> bool:
+    """Lead passado para o time: avisa o WhatsApp de notificações para alguém continuar a conversa."""
+    with SessionLocal() as db:
+        lead = db.get(Lead, lead_id)
+        if lead is None:
+            return False
+        usar_cliente(db, lead.cliente_id)
+        avisou = alertas.avisar_lead_para_time(db, lead)
+        db.commit()
+        return avisou
 
 
 @celery_app.task(name="agente.responder_pendentes")

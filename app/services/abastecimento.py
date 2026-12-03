@@ -39,7 +39,9 @@ def _cidades(texto: str) -> list[str]:
     return cidades
 
 
-def adicionar_ao_plano(db: Session, *, termo: str, cidades: str, limite: int, campanha: Campanha | None) -> int:
+def adicionar_ao_plano(
+    db: Session, *, termo: str, cidades: str, limite: int, campanha: Campanha | None, so_sem_site: bool = False
+) -> int:
     """Um item por cidade (uma por linha). Retorna quantos entraram; os repetidos são ignorados."""
     termo = termo.strip()[:200]
     if not termo:
@@ -61,7 +63,11 @@ def adicionar_ao_plano(db: Session, *, termo: str, cidades: str, limite: int, ca
     for cidade in lista:
         if (termo.lower(), cidade.lower()) in existentes:
             continue
-        db.add(PlanoBusca(termo=termo, cidade=cidade, limite=limite, campanha_id=campanha.id, ativo=True))
+        db.add(
+            PlanoBusca(
+                termo=termo, cidade=cidade, limite=limite, campanha_id=campanha.id, ativo=True, so_sem_site=so_sem_site
+            )
+        )
         novos += 1
     db.flush()
     logger.info("plano de buscas ampliado", extra={"termo": termo, "novos": novos, "campanha_id": campanha.id})
@@ -173,7 +179,7 @@ def abastecer(db: Session, agora: datetime | None = None) -> Busca | None:
     if gasto + custo > teto:
         logger.info("abastecimento: teto de gasto do dia atingido", extra={"gasto": gasto, "teto": teto})
         return None
-    busca = buscas.criar_busca(db, item.termo, item.cidade, item.limite)
+    busca = buscas.criar_busca(db, item.termo, item.cidade, item.limite, so_sem_site=item.so_sem_site)
     busca.campanha_id = item.campanha_id
     item.busca_id, item.buscado_em = busca.id, agora
     logger.info(

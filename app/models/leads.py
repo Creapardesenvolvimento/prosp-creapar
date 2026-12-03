@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, func, true
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, false, func, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -54,6 +54,8 @@ class Busca(DoCliente, Base):
     origem: Mapped[str] = mapped_column(String(20), default="apify", server_default="apify")  # apify | importacao
     # Campanha que recebe os leads assim que a lista termina de ser processada (importação).
     campanha_id: Mapped[int | None] = mapped_column(ForeignKey("campanhas.id", ondelete="SET NULL"))
+    # Descarta quem já tem site próprio (Instagram, Linktree e afins não contam): para quem vende site.
+    so_sem_site: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     @property
     def importada(self) -> bool:
@@ -118,6 +120,7 @@ class PlanoBusca(DoCliente, Base):
     limite: Mapped[int] = mapped_column(Integer)
     campanha_id: Mapped[int | None] = mapped_column(ForeignKey("campanhas.id", ondelete="SET NULL"))
     ativo: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    so_sem_site: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     busca_id: Mapped[int | None] = mapped_column(ForeignKey("buscas.id", ondelete="SET NULL"))  # a última feita
     buscado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

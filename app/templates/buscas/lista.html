@@ -35,6 +35,9 @@
     <small>Custo estimado no Apify: até US$ <span id="custo">{{ "%.2f"|format(valores.limite * preco) }}</span>
       (US$ {{ preco }} por empresa encontrada). Só celulares com WhatsApp viram lead.</small>
   </label>
+  <label class="check"><input type="checkbox" name="so_sem_site" value="1" {% if valores.so_sem_site %}checked{% endif %}> Só empresas sem site
+    <small>Descarta quem já tem site próprio. Instagram, Facebook, Linktree e WhatsApp não contam como site.</small>
+  </label>
   <button type="submit">Buscar</button>
 </form>
 

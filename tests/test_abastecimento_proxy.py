@@ -45,6 +45,16 @@ def test_adicionar_ao_plano(db, server, evo):
         abastecimento.adicionar_ao_plano(db, termo="padaria", cidades=" \n ", limite=100, campanha=c)
 
 
+def test_plano_so_sem_site_passa_para_a_busca(db, server, evo, apify_token):
+    n = criar_numero(db, server, "Chip", 10)
+    c = criar_campanha(db, [n])
+    abastecimento.adicionar_ao_plano(db, termo="barbearia", cidades="Itu", limite=100, campanha=c, so_sem_site=True)
+    config_sistema.salvar(db, {"abastecer_ativo": "1", "meta_diaria": "10", "abastecer_estoque_dias": "2"})
+    db.commit()
+    busca = abastecimento.abastecer(db, SEGUNDA_9H)
+    assert busca.so_sem_site is True
+
+
 def test_abastece_quando_a_fila_baixa(db, plano, apify_token):
     assert abastecimento.alvo_de_estoque(db) == 20
     busca = abastecimento.abastecer(db, SEGUNDA_9H)

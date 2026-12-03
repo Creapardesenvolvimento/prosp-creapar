@@ -6,6 +6,7 @@ As funções alteram a sessão mas não fazem commit, exceto `reivindicar_proces
 import logging
 import time
 from collections import Counter
+from urllib.parse import urlsplit
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select, update
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 MOTIVOS_DESCARTE = {
     "fechado": "empresa fechada",
+    "tem_site": "já tem site",
     "sem_telefone": "sem telefone",
     "telefone_invalido": "telefone inválido",
     "nao_celular": "telefone fixo",
@@ -37,8 +39,29 @@ LOTE_VALIDACAO = 50
 LOTE_CONSULTA = 1000  # telefones por consulta ao banco (listas importadas podem ter milhares)
 
 
+# Endereços que o Google Maps mostra como "site" mas não são um site próprio da empresa.
+NAO_E_SITE = (
+    "instagram.com", "facebook.com", "fb.com", "fb.me", "wa.me", "whatsapp.com", "linktr.ee", "linktree.com",
+    "bio.link", "beacons.ai", "linkr.bio", "taplink.cc", "linkbio.co", "tiktok.com", "youtube.com", "youtu.be",
+    "twitter.com", "x.com", "linkedin.com", "ifood.com.br", "goo.gl", "g.page", "maps.google.com", "business.site",
+    "booksy.com", "agendor.com.br",
+)
+
+
 class BuscaError(Exception):
     pass
+
+
+def tem_site_proprio(site: str | None) -> bool:
+    """Se o endereço é um site da empresa. Rede social, link na bio, WhatsApp e iFood não contam."""
+    site = (site or "").strip().lower()
+    if not site:
+        return False
+    host = urlsplit(site if "://" in site else f"http://{site}").hostname or ""
+    host = host.removeprefix("www.")
+    if not host or "." not in host:
+        return False
+    return not any(host == dominio or host.endswith("." + dominio) for dominio in NAO_E_SITE)
 
 
 def custo_maximo(limite: int) -> float:
@@ -51,14 +74,23 @@ def webhook_url() -> str:
     return f"{settings.public_base_url.rstrip('/')}/webhooks/apify/{settings.webhook_token}"
 
 
-def criar_busca(db: Session, termo: str, cidade: str, limite: int, user: User | None = None) -> Busca:
+def criar_busca(
+    db: Session, termo: str, cidade: str, limite: int, user: User | None = None, *, so_sem_site: bool = False
+) -> Busca:
     termo, cidade = termo.strip(), cidade.strip()
     if not termo or not cidade:
         raise BuscaError("Informe o termo e a cidade.")
     maximo = get_settings().busca_limite_maximo
     if not 1 <= limite <= maximo:
         raise BuscaError(f"O limite precisa ficar entre 1 e {maximo}.")
-    busca = Busca(termo=termo, cidade=cidade, limite=limite, status=BuscaStatus.PENDENTE, criado_por_id=user.id if user else None)
+    busca = Busca(
+        termo=termo,
+        cidade=cidade,
+        limite=limite,
+        status=BuscaStatus.PENDENTE,
+        criado_por_id=user.id if user else None,
+        so_sem_site=so_sem_site,
+    )
     db.add(busca)
     db.flush()
     logger.info("busca criada", extra={"busca_id": busca.id, "termo": termo, "cidade": cidade, "limite": limite})
@@ -229,6 +261,8 @@ def processar(db: Session, busca: Busca, pausa_entre_lotes: float = 1.0) -> None
         empresa.descarte, empresa.lead_id = None, None  # reprocessamento recomeça do zero
         if empresa.dados.get("permanentlyClosed"):
             descartar(empresa, "fechado")
+        elif busca.so_sem_site and tem_site_proprio(empresa.site):
+            descartar(empresa, "tem_site")
         elif empresa.telefone is None:
             descartar(empresa, "telefone_invalido" if busca.importada and empresa.telefone_original else "sem_telefone")
         elif not empresa.celular and not busca.importada:

@@ -40,7 +40,7 @@ def _contexto_form(db: Session, user: User, **extra) -> dict:
         "limite_maximo": settings.busca_limite_maximo,
         "apify_configurado": bool(settings.apify_token),
         "erro": None,
-        "valores": {"termo": "", "cidade": "", "limite": 100},
+        "valores": {"termo": "", "cidade": "", "limite": 100, "so_sem_site": False},
         "parecidas": [],
         **extra,
     }
@@ -57,17 +57,18 @@ def criar(
     termo: str = Form(""),
     cidade: str = Form(""),
     limite: int = Form(100),
+    so_sem_site: str = Form(""),
     confirmar: str = Form(""),
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
-    valores = {"termo": termo, "cidade": cidade, "limite": limite}
+    valores = {"termo": termo, "cidade": cidade, "limite": limite, "so_sem_site": bool(so_sem_site)}
     parecidas = svc.buscas_parecidas(db, termo, cidade) if termo.strip() and cidade.strip() else []
     if parecidas and not confirmar:
         contexto = _contexto_form(db, user, valores=valores, parecidas=parecidas)
         return templates.TemplateResponse(request, "buscas/lista.html", contexto, status_code=409)
     try:
-        busca = svc.criar_busca(db, termo, cidade, limite, user)
+        busca = svc.criar_busca(db, termo, cidade, limite, user, so_sem_site=bool(so_sem_site))
     except BuscaError as exc:
         db.rollback()
         contexto = _contexto_form(db, user, erro=str(exc), valores=valores)

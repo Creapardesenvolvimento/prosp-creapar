@@ -128,6 +128,44 @@ def test_processar_filtra_deduplica_e_valida(db, busca, conectado, apify_fake, e
     assert consultados == ["5519911110001", "5519911110002", "5519911110005"]
 
 
+@pytest.mark.parametrize(
+    "site, proprio",
+    [
+        (None, False),
+        ("", False),
+        ("https://www.padariaboa.com.br/", True),
+        ("padariaboa.com.br", True),
+        ("https://padariaboa.wixsite.com/inicio", True),
+        ("https://sites.google.com/view/padariaboa", True),
+        ("https://www.instagram.com/padariaboa", False),
+        ("http://m.facebook.com/padariaboa", False),
+        ("https://linktr.ee/padariaboa", False),
+        ("https://wa.me/5519911110001", False),
+        ("https://api.whatsapp.com/send?phone=5519911110001", False),
+        ("https://www.ifood.com.br/delivery/campinas-sp/padaria-boa", False),
+        ("https://padaria-boa.business.site/", False),
+        ("https://maps.app.goo.gl/abc", False),
+        ("instagram", False),
+    ],
+)
+def test_tem_site_proprio(site, proprio):
+    assert svc.tem_site_proprio(site) is proprio
+
+
+def test_processar_so_sem_site(db, busca, conectado, apify_fake, evo):
+    busca.so_sem_site = True
+    apify_fake.items = [
+        item("Com site", "+5519911110001", website="https://boa.com.br"),
+        item("Só Instagram", "+5519911110002", website="https://instagram.com/doisbar"),
+        item("Sem nada", "+5519911110003"),
+    ]
+    svc.processar(db, busca, pausa_entre_lotes=0)
+    db.commit()
+    assert busca.descartes == {"tem_site": 1}
+    nomes = db.scalars(select(Lead.nome).where(Lead.busca_id == busca.id).order_by(Lead.id)).all()
+    assert nomes == ["Só Instagram", "Sem nada"]
+
+
 def test_processar_sem_numero_conectado(db, busca, apify_fake):
     apify_fake.items = [item("Padaria", "+5519911110001")]
     with pytest.raises(BuscaError, match="Nenhum número"):
