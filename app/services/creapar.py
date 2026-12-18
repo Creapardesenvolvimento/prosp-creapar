@@ -1,14 +1,14 @@
-"""Deixa o sistema pronto para a Creapar vender site / landing page a pequenos negócios.
+"""Deixa o sistema pronto para a Creapar vender os sites por assinatura do BairroWeb a pequenos negócios.
 
 Uso (no servidor): python -m app.cli preparar-creapar
 
 - arquiva a Brafort10 (os dados ficam; dá para reativar em Clientes);
-- cria o cliente Creapar, ou atualiza o que já existe;
+- cria o cliente Creapar, ou atualiza o que já existe; nas conversas a IA se apresenta como BairroWeb;
 - grava a oferta, as instruções da IA e o modo "passar para o time quando topar";
 - cria os segmentos por tipo de serviço, com palavras-chave e roteiro (Atenção, Interesse, Desejo, Ação);
-- cria a campanha "Site/LP — Pequenos negócios" em rascunho, com aberturas e follow-ups.
+- cria as campanhas em rascunho: uma geral e uma só de pet shops, com aberturas e follow-ups.
 
-Pode rodar de novo: atualiza os textos e não duplica nada. Não conecta números nem ativa a campanha.
+Pode rodar de novo: atualiza os textos e não duplica nada. Não conecta números nem ativa campanhas.
 As funções alteram a sessão mas não fazem commit.
 """
 
@@ -17,7 +17,7 @@ import logging
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import Campanha, Cliente, Porte, Segmento
+from app.models import Campanha, CampanhaStatus, Cliente, Porte, Segmento
 from app.services import campanhas, clientes, config_sistema, roteiros
 from app.services.roteiros import SegmentoLido
 from app.tenancy import no_cliente
@@ -26,56 +26,90 @@ logger = logging.getLogger(__name__)
 
 NOME_CLIENTE = "Creapar"
 CLIENTE_ANTIGO = "Brafort10"
-NOME_CAMPANHA = "Site/LP — Pequenos negócios"
-FOCO = "Site ou landing page, R$ 59/mês"
+MARCA = "BairroWeb"
+LINK_CONTRATACAO = "https://bairroweb.com.br"
+# Modelos de site publicados, por segmento. A IA só manda link que estiver aqui; sem link, passa para o time.
+LINKS_MODELO: dict[str, str] = {
+    "Pet": "",
+}
+FOCO = "Site por assinatura, a partir de R$ 59/mês"
 
 CONFIG = {
-    "empresa_nome": "Creapar",
+    "empresa_nome": MARCA,
     "atendente_nome": "Júlia",
     "economia_texto": "menos de R$ 2 por dia",
     "acao_passar_para_time": True,
+    "followup_dias": "1,3,7",
     "campanha_oferta": (
-        "Site profissional ou landing page para pequenos negócios, feito pela {marca} e no ar em até 48 horas depois "
-        "da aprovação: domínio próprio (.com.br), botão de WhatsApp, mapa, fotos, lista de serviços e avaliações do "
-        "Google, tudo pronto para celular. Plano mensal: R$ 59 por mês, sem taxa de entrada, com hospedagem, domínio e "
-        "até 2 alterações por mês incluídos (fidelidade de 12 meses). À vista: R$ 597 com o primeiro ano incluso. "
-        "Convite: uma prévia grátis do site da empresa, sem compromisso."
+        "{marca}, a vitrine digital do comércio local: sites profissionais por assinatura para pequenos negócios, "
+        "a partir de R$ 59 por mês, sem precisar pagar um valor alto pelo desenvolvimento. Site pronto para celular e "
+        "computador, com botão de WhatsApp, serviços, fotos, localização e horários, em modelos feitos para cada tipo "
+        "de negócio. Entrega em até 24 horas, conforme as condições comerciais. Contratação pelo site "
+        f"{LINK_CONTRATACAO}."
     ),
     "campanha_instrucoes": "\n".join([
-        "Você é {atendente}, da {marca}, que cria sites e landing pages para pequenos negócios.",
+        "Você é {atendente}, assistente comercial virtual do {marca}, que faz sites por assinatura para pequenos negócios.",
         "- A empresa foi encontrada no Google Maps e não tem site próprio (no máximo Instagram, Facebook ou WhatsApp).",
-        "- Objetivo: o lead aceitar a prévia grátis ou fechar o plano. Quando ele topar, passe para o time.",
-        "- Benefícios que pode citar: aparecer quando alguém procura o serviço no Google, passar mais confiança, "
-        "ter um link com serviços, fotos, endereço e WhatsApp para mandar aos clientes, e receber pedidos direto no WhatsApp.",
-        "- Site ou landing page: o site de uma página serve para a maioria. A landing page é para quem quer divulgar "
-        "um serviço ou promoção, ou anunciar no Google e no Instagram. O preço é o mesmo.",
-        "- Preço, quando perguntarem ou na Ação: R$ 59 por mês sem taxa de entrada (12 meses), ou R$ 597 à vista com o "
-        "primeiro ano incluso. Domínio, hospedagem e até 2 alterações por mês estão incluídos.",
-        "- Não dê desconto nem mude condições: isso é com o time (passe para humano se o lead insistir).",
-        "- \"Já tenho Instagram\": ótimo, o site leva para ele; mas quem pesquisa no Google não encontra o Instagram.",
-        "- \"Tá caro\": dá {economia}, e um cliente novo por mês já paga o site.",
-        "- \"Não tenho tempo\": o lead não precisa fazer nada; a {marca} monta com o que já está no Google e ele só aprova.",
-        "- \"Vou pensar\": ofereça a prévia grátis para ele ver com calma, sem compromisso.",
+        "- Funil: conversa, interesse, modelo de site, preço e contratação. Mostre o modelo antes de falar em contratar.",
+        "- Tom: brasileiro, consultivo e amigável, sem linguagem técnica e sem pressionar. Mensagens de até 250 caracteres, "
+        "uma pergunta por vez, sem repetir pergunta já respondida.",
+        "- Benefícios que pode citar: apresentar os serviços para quem procura no Google, reunir serviços, fotos, "
+        "localização e horários num lugar só, e levar o contato direto para o WhatsApp.",
+        "- Preço: só \"a partir de R$ 59 por mês\". Se perguntarem a diferença entre os planos, mande o site "
+        f"{LINK_CONTRATACAO}; se insistirem, passe para o time.",
+        "- Modelo de site: mande só o link que estiver nestas instruções. Sem link para o tipo de negócio do lead, "
+        "quando ele quiser ver um modelo, passe para o time com o motivo \"QUER VER MODELO\".",
+        f"- Para contratar: o link é {LINK_CONTRATACAO} (veja a etapa Ação).",
+        "- \"Já tenho Instagram\": ótimo, a ideia não é substituir; o site é uma vitrine própria, com serviços, "
+        "localização e WhatsApp organizados.",
+        "- \"Não preciso de site\": a proposta é facilitar o contato de quem procura o serviço e quer conhecer o negócio antes.",
+        "- \"Tá caro\": é por assinatura, a partir de R$ 59 por mês ({economia}), sem investimento alto no começo.",
+        "- \"Não tenho tempo\" ou \"não entendo de tecnologia\": o {marca} cuida de tudo com modelos prontos, "
+        "personalizados com as informações do negócio.",
+        "- \"Vou pensar\": tudo bem; ofereça deixar o modelo com ele para ver com calma.",
+        "- \"Já tenho muitos clientes\": que ótimo; o site ajuda a organizar a apresentação dos serviços.",
         "- \"Já tenho site\": confirme o endereço; se for um site próprio, agradeça e encerre (desqualificar_lead).",
-        "- Não prometa primeiro lugar no Google, quantidade de clientes nem prazo menor que 48 horas após a aprovação.",
+        "- Não prometa clientes, agendamentos nem primeiro lugar no Google. Não invente promoção, desconto nem link.",
     ]),
 }
 
-ABERTURAS = [
-    "{Oi|Olá}, tudo bem? Vi a {empresa} no Google Maps aqui em {cidade} e reparei que vocês ainda não têm site. "
-    "Posso te mostrar como ficaria o de vocês?",
-    "{Oi|Olá}! Encontrei a {empresa} pesquisando no Google Maps. Vocês já pensaram em ter um site próprio, "
-    "com botão de WhatsApp? {Posso te mostrar uma ideia?|Posso te mandar um exemplo?}",
-    "{Oi|Olá}, tudo certo? Falo com a {empresa}? Vi vocês no Google Maps e tenho uma ideia rápida para "
-    "aparecerem melhor no Google. Posso te contar?",
-]
-
-FOLLOWUPS = {
-    1: "Oi, passando de novo por aqui 🙂 A {empresa} tem boas avaliações no Google, mas quem pesquisa acaba "
-       "chegando em quem tem site. Quer que eu monte uma prévia grátis do site de vocês?",
-    2: "Só para não deixar passar: a prévia do site da {empresa} é grátis e sem compromisso. "
-       "Se gostar, fica no ar em 48 horas. Posso fazer?",
-    3: "Última mensagem, prometo! Se um dia quiserem um site para a {empresa}, é só me chamar aqui. Sucesso!",
+CAMPANHAS = {
+    "Site/LP — Pequenos negócios": {
+        "nicho": "pequenos negócios sem site",
+        "segmento": None,
+        "aberturas": [
+            "{Oi|Olá}, tudo bem? Aqui é do BairroWeb. Vi a {empresa} no Google Maps e reparei que vocês ainda não "
+            "têm site próprio. Posso te mostrar como ficaria o de vocês?",
+            "{Oi|Olá}! Aqui é do BairroWeb. Fazemos sites para negócios aqui de {cidade}. "
+            "A {empresa} já tem um site próprio?",
+            "{Oi|Olá}, tudo certo? Aqui é do BairroWeb. Temos modelos de site prontos para pequenos negócios. "
+            "Posso te mostrar como funciona?",
+        ],
+        "followups": {
+            1: "Oi! Conseguiu ver minha mensagem? Posso te mandar um modelo de site para a {empresa}, sem compromisso.",
+            2: "Nosso modelo pode ser personalizado com as cores, fotos e serviços da {empresa}, "
+               "a partir de R$ 59 por mês. Quer ver?",
+            3: "Vou encerrar nosso contato por aqui. Se quiser conhecer o BairroWeb depois, é só chamar. "
+               "Sucesso para a {empresa}!",
+        },
+    },
+    "BairroWeb — Pet shops": {
+        "nicho": "pet shops, banho e tosa e estética animal",
+        "segmento": "Pet",
+        "aberturas": [
+            "{Olá|Oi}, tudo bem? Aqui é do BairroWeb. Vocês já têm um site próprio para divulgar os serviços da {empresa}?",
+            "{Olá|Oi}! Aqui é do BairroWeb. Temos modelos de site feitos especialmente para pet shops. "
+            "Posso te mostrar como funciona?",
+            "{Olá|Oi}, tudo bem? Aqui é do BairroWeb. Vocês recebem agendamentos de banho e tosa pelo WhatsApp?",
+        ],
+        "followups": {
+            1: "Oi! Conseguiu ver minha mensagem? Posso te mandar um modelo de site para pet shop, sem compromisso.",
+            2: "Nosso modelo pode ser personalizado com as cores, fotos e serviços da {empresa}, "
+               "a partir de R$ 59 por mês. Quer ver?",
+            3: "Vou encerrar nosso contato por aqui. Se quiser conhecer o BairroWeb depois, é só chamar. "
+               "Sucesso para a {empresa}!",
+        },
+    },
 }
 
 # Tipo de serviço -> (palavras-chave na categoria do Google Maps ou no termo da busca, roteiro do pequeno porte)
@@ -85,25 +119,26 @@ SEGMENTOS: dict[str, tuple[str, dict[str, str]]] = {
         "vidraçaria, vidraceiro, dedetizadora, dedetização, ar condicionado, climatização, refrigeração, serralheria, "
         "serralheiro, assistência técnica, conserto, manutenção",
         {
-            "atencao": "Aqui é [Seu Nome], da Creapar. A gente cria sites para quem presta serviço na região. "
-                       "Hoje a maioria dos clientes de vocês chega por indicação ou pelo Google?",
-            "interesse": "Quem tem uma urgência pesquisa no Google e liga para o primeiro que passa confiança. "
-                         "Sem site, a {empresa} fica atrás de quem tem.",
-            "desejo": "Um site simples, com os serviços, a região que vocês atendem, as avaliações e um botão de "
-                      "WhatsApp, faz o cliente chamar na hora. Fica no ar em 48 horas.",
-            "acao": "Posso montar uma prévia grátis do site de vocês para você ver como fica? Sem compromisso.",
+            "atencao": "Aqui é a [Seu Nome], do BairroWeb. Fazemos sites para quem presta serviço na região. "
+                       "Hoje os clientes de vocês chegam mais por indicação ou pelo Google?",
+            "interesse": "Quem tem uma urgência pesquisa no Google e chama quem passa confiança. "
+                         "Um site próprio apresenta os serviços e leva o contato direto para o WhatsApp.",
+            "desejo": "O BairroWeb tem modelos com os serviços, a região atendida, as avaliações e o botão de WhatsApp, "
+                      "sem investimento alto: a partir de R$ 59 por mês.",
+            "acao": "Quer ver como poderia ficar o site de vocês?",
         },
     ),
     "Beleza e estética": (
         "barbearia, barbeiro, salão de beleza, cabeleireiro, cabeleireira, manicure, pedicure, unhas, nail, "
         "estética, esteticista, sobrancelha, design de sobrancelha, cílios, depilação, maquiagem, spa, massagem",
         {
-            "atencao": "Aqui é [Seu Nome], da Creapar. A gente cria sites para salões e estúdios. "
-                       "Hoje as clientes de vocês marcam mais pelo WhatsApp ou pelo Instagram?",
-            "interesse": "Muita gente pesquisa no Google por um salão perto de casa, e o Instagram não aparece nessa busca.",
-            "desejo": "Um site com os serviços, os preços, fotos dos trabalhos e um botão para agendar pelo WhatsApp "
-                      "passa confiança e traz cliente nova. Fica no ar em 48 horas.",
-            "acao": "Posso montar uma prévia grátis do site de vocês para você ver como fica? Sem compromisso.",
+            "atencao": "Aqui é a [Seu Nome], do BairroWeb. Fazemos sites para salões e estúdios. "
+                       "Hoje as clientes marcam mais pelo WhatsApp ou pelo Instagram?",
+            "interesse": "O Instagram é ótimo para divulgar. Um site próprio complementa, reunindo serviços, preços, "
+                         "fotos e localização num lugar só, para quem procura no Google.",
+            "desejo": "O BairroWeb tem modelos para salões, com os serviços, fotos dos trabalhos e um botão para agendar "
+                      "pelo WhatsApp, a partir de R$ 59 por mês.",
+            "acao": "Quer ver como poderia ficar o site de vocês?",
         },
     ),
     "Automotivo": (
@@ -111,37 +146,39 @@ SEGMENTOS: dict[str, tuple[str, dict[str, str]]] = {
         "pneus, lava rápido, lava jato, estética automotiva, martelinho de ouro, alinhamento, retífica, autopeças, "
         "som automotivo, insulfilm",
         {
-            "atencao": "Aqui é [Seu Nome], da Creapar. A gente cria sites para oficinas e serviços automotivos. "
-                       "Os clientes de vocês chegam mais por indicação ou procurando no Google?",
+            "atencao": "Aqui é a [Seu Nome], do BairroWeb. Fazemos sites para oficinas e serviços automotivos. "
+                       "Os clientes chegam mais por indicação ou procurando no Google?",
             "interesse": "Quando o carro dá problema, a pessoa procura no Google uma oficina perto. "
-                         "Quem tem site, com serviços e avaliações, sai na frente.",
-            "desejo": "Um site com os serviços, as marcas que vocês atendem, fotos, avaliações e um botão de WhatsApp "
-                      "para pedir orçamento. Fica no ar em 48 horas.",
-            "acao": "Posso montar uma prévia grátis do site de vocês para você ver como fica? Sem compromisso.",
+                         "Um site com os serviços e as avaliações ajuda a passar confiança.",
+            "desejo": "O BairroWeb tem modelos com os serviços, fotos, avaliações e um botão de WhatsApp para pedir "
+                      "orçamento, a partir de R$ 59 por mês.",
+            "acao": "Quer ver como poderia ficar o site de vocês?",
         },
     ),
     "Pet": (
         "pet shop, petshop, banho e tosa, tosa, veterinário, veterinária, clínica veterinária, hotel para cães, "
-        "creche canina, adestrador, adestramento, pet",
+        "creche canina, adestrador, adestramento, estética animal, pet",
         {
-            "atencao": "Aqui é [Seu Nome], da Creapar. A gente cria sites para pet shops e clínicas. "
-                       "Hoje os clientes marcam banho e consulta mais pelo WhatsApp?",
-            "interesse": "Quem acabou de se mudar ou tem um pet novo pesquisa no Google um pet shop perto de casa.",
-            "desejo": "Um site com os serviços, os preços do banho e tosa, fotos e um botão de WhatsApp para agendar "
-                      "traz cliente novo para a {empresa}. Fica no ar em 48 horas.",
-            "acao": "Posso montar uma prévia grátis do site de vocês para você ver como fica? Sem compromisso.",
+            "atencao": "Aqui é a [Seu Nome], do BairroWeb. Fazemos sites para pet shops. "
+                       "Vocês recebem os agendamentos de banho e tosa pelo WhatsApp?",
+            "interesse": "Quando alguém procura um pet shop no Google, um site próprio apresenta os serviços e leva o "
+                         "contato direto para o WhatsApp. Se usam só o Instagram, o site complementa, reunindo "
+                         "serviços, fotos, localização e contato num lugar só.",
+            "desejo": "O BairroWeb tem modelos feitos para pet shops, com banho e tosa, fotos, localização e botão "
+                      "direto para o WhatsApp, sem investir milhares de reais: a partir de R$ 59 por mês.",
+            "acao": "Quer ver como poderia ficar o site de vocês? Te mando um modelo de pet shop aqui mesmo.",
         },
     ),
     "Saúde e bem-estar": (
         "fisioterapia, fisioterapeuta, psicólogo, psicóloga, nutricionista, dentista, odontologia, consultório, "
         "pilates, academia, personal, podologia, podólogo, fonoaudiólogo, quiropraxia, acupuntura, terapia",
         {
-            "atencao": "Aqui é [Seu Nome], da Creapar. A gente cria sites para consultórios e estúdios. "
+            "atencao": "Aqui é a [Seu Nome], do BairroWeb. Fazemos sites para consultórios e estúdios. "
                        "Os pacientes chegam mais por indicação ou pesquisando no Google?",
             "interesse": "Antes de marcar, o paciente pesquisa no Google e procura alguém que passe confiança.",
-            "desejo": "Um site com a sua formação, os atendimentos, o endereço, as avaliações e um botão de WhatsApp "
-                      "para marcar consulta. Fica no ar em 48 horas.",
-            "acao": "Posso montar uma prévia grátis do site para você ver como fica? Sem compromisso.",
+            "desejo": "O BairroWeb tem modelos com a formação, os atendimentos, o endereço e um botão de WhatsApp para "
+                      "marcar consulta, a partir de R$ 59 por mês.",
+            "acao": "Quer ver como poderia ficar o seu site?",
         },
     ),
     "Reformas e construção": (
@@ -149,20 +186,26 @@ SEGMENTOS: dict[str, tuple[str, dict[str, str]]] = {
         "marmoraria, granito, piso, porcelanato, telhado, calhas, impermeabilização, materiais de construção, "
         "móveis planejados, vidros, toldos, portão",
         {
-            "atencao": "Aqui é [Seu Nome], da Creapar. A gente cria sites para quem trabalha com obra e reforma. "
+            "atencao": "Aqui é a [Seu Nome], do BairroWeb. Fazemos sites para quem trabalha com obra e reforma. "
                        "Hoje os serviços chegam mais por indicação ou pelo Google?",
             "interesse": "Quem vai reformar pesquisa no Google e quer ver fotos de trabalhos antes de pedir orçamento.",
-            "desejo": "Um site com fotos das obras, os serviços, a região atendida e um botão de WhatsApp para pedir "
-                      "orçamento. Fica no ar em 48 horas.",
-            "acao": "Posso montar uma prévia grátis do site de vocês para você ver como fica? Sem compromisso.",
+            "desejo": "O BairroWeb tem modelos com fotos das obras, os serviços, a região atendida e um botão de "
+                      "WhatsApp para orçamento, a partir de R$ 59 por mês.",
+            "acao": "Quer ver como poderia ficar o site de vocês?",
         },
     ),
 }
 
 
-def _preencher_empresa(texto: str) -> str:
-    # O roteiro é base para a IA, que já sabe o nome da empresa do lead.
-    return texto.replace("{empresa}", "a empresa")
+def instrucoes_da_campanha(base: str, segmento: str | None) -> str:
+    """Instruções gerais + os links de modelo publicados (todos, ou só o do segmento da campanha)."""
+    links = {s: link for s, link in LINKS_MODELO.items() if link and (segmento is None or s == segmento)}
+    linhas = [base]
+    if segmento:
+        linhas.append(f"- Esta campanha fala só com negócios do tipo \"{segmento}\".")
+    for nome, link in links.items():
+        linhas.append(f"- Link do modelo de site para {nome}: {link}")
+    return "\n".join(linhas)
 
 
 def _cliente_por_nome(db: Session, nome: str) -> Cliente | None:
@@ -170,8 +213,8 @@ def _cliente_por_nome(db: Session, nome: str) -> Cliente | None:
 
 
 def preparar(db: Session) -> dict:
-    """Arquiva a Brafort10 e monta a Creapar. Retorna um resumo do que fez."""
-    resumo = {"brafort_arquivada": False, "cliente_criado": False, "segmentos": 0, "campanha_criada": False}
+    """Arquiva a Brafort10 e monta a Creapar (marca BairroWeb). Retorna um resumo do que fez."""
+    resumo = {"brafort_arquivada": False, "cliente_criado": False, "segmentos": 0, "campanhas_criadas": []}
 
     antigo = _cliente_por_nome(db, CLIENTE_ANTIGO)
     if antigo is not None and antigo.ativo:
@@ -191,8 +234,7 @@ def preparar(db: Session) -> dict:
         config_sistema.salvar(db, CONFIG)
 
         lidos = [
-            SegmentoLido(nome=nome, portes={Porte.PEQUENO: {"foco": FOCO, "etapas": {
-                etapa: _preencher_empresa(texto) for etapa, texto in etapas.items()}}})
+            SegmentoLido(nome=nome, portes={Porte.PEQUENO: {"foco": FOCO, "etapas": dict(etapas)}})
             for nome, (_, etapas) in SEGMENTOS.items()
         ]
         roteiros.importar(db, lidos)
@@ -200,19 +242,29 @@ def preparar(db: Session) -> dict:
             db.scalar(select(Segmento).where(Segmento.nome == nome)).palavras_chave = palavras
         resumo["segmentos"] = len(lidos)
 
-        campanha = db.scalar(select(Campanha).where(Campanha.nome == NOME_CAMPANHA))
         textos = campanhas.textos_padrao(db)
-        if campanha is None:
-            campanha = campanhas.salvar(db, None, nome=NOME_CAMPANHA, nicho="pequenos negócios sem site", **textos)
-            for texto in ABERTURAS:
+        for nome, dados in CAMPANHAS.items():
+            prompt = instrucoes_da_campanha(textos["prompt_agente"], dados["segmento"])
+            campanha = db.scalar(select(Campanha).where(Campanha.nome == nome))
+            if campanha is None:
+                campanha = campanhas.salvar(db, None, nome=nome, nicho=dados["nicho"], oferta=textos["oferta"],
+                                            prompt_agente=prompt)
+                resumo["campanhas_criadas"].append(nome)
+            else:
+                campanha.oferta, campanha.prompt_agente = textos["oferta"], prompt
+                if campanha.status != CampanhaStatus.RASCUNHO:
+                    continue  # campanha que já rodou: os textos de envio ficam como você deixou no painel
+                for mensagem in list(campanha.mensagens):
+                    campanhas.remover_mensagem(db, mensagem)
+                for followup in list(campanha.followups):
+                    db.delete(followup)
+                db.flush()
+                db.refresh(campanha)
+            for texto in dados["aberturas"]:
                 campanhas.adicionar_mensagem(db, campanha, texto)
-            for passo, texto in FOLLOWUPS.items():
+            for passo, texto in dados["followups"].items():
                 campanhas.adicionar_followup(db, campanha, passo, texto)
-            resumo["campanha_criada"] = True
-        else:
-            campanha.oferta, campanha.prompt_agente = textos["oferta"], textos["prompt_agente"]
-        resumo["campanha_id"] = campanha.id
         db.flush()
 
-    logger.info("Creapar preparada", extra=resumo)
+    logger.info("Creapar preparada", extra={k: v for k, v in resumo.items() if k != "campanhas_criadas"})
     return resumo

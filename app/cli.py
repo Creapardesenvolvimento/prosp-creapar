@@ -38,7 +38,7 @@ def main() -> int:
     p = sub.add_parser("create-user", help="cria um usuário do painel ou redefine a senha")
     p.add_argument("email")
     p.add_argument("nome")
-    sub.add_parser("preparar-creapar", help="arquiva a Brafort10 e monta a Creapar (oferta de site/LP)")
+    sub.add_parser("preparar-creapar", help="arquiva a Brafort10 e monta a Creapar (sites BairroWeb)")
     args = parser.parse_args()
     if args.command == "create-user":
         return create_user(args.email, args.nome)
@@ -57,7 +57,11 @@ def preparar_creapar() -> int:
         print("Brafort10 arquivada: campanhas pausadas, dados guardados.")
     print(f"Creapar {'criada' if resumo['cliente_criado'] else 'atualizada'} (cliente {resumo['cliente_id']}).")
     print(f"{resumo['segmentos']} tipos de serviço com roteiro.")
-    print(f"Campanha \"{creapar.NOME_CAMPANHA}\" {'criada' if resumo['campanha_criada'] else 'atualizada'} em rascunho.")
+    for nome in creapar.CAMPANHAS:
+        print(f"Campanha \"{nome}\" {'criada' if nome in resumo['campanhas_criadas'] else 'atualizada'}.")
+    sem_link = [s for s, link in creapar.LINKS_MODELO.items() if not link]
+    if sem_link:
+        print(f"Sem link de modelo ({', '.join(sem_link)}): quando o lead quiser ver, a IA passa para você.")
     print("Falta no painel: conectar o número, preencher o WhatsApp de notificações e montar o plano de buscas.")
     return 0
 

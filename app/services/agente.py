@@ -369,10 +369,11 @@ def montar_sistema(db: Session, lead: Lead, abertura: str) -> str:
         partes.append(f"\nInstruções da campanha:\n{campanha.prompt_agente}")
     if para_time:
         acao = f"""Etapa Ação (a venda fecha com o time, pelo WhatsApp):
-- Não marque reunião. Quando o lead topar (aceitar a proposta, pedir para fazer, pedir a prévia ou perguntar como paga),
-  chame passar_para_humano com motivo começando por "TOPOU:" e um resumo curto (o que ele quer, objeções, o que já foi combinado),
-  e mensagem_ao_lead avisando que alguém do time da {v['empresa_nome']} já continua por aqui.
-- Preço, condições e prazos: use só os que estão na oferta e nas instruções da campanha."""
+- Não marque reunião. Quando o lead topar (decidir contratar, pedir para fazer ou perguntar como paga),
+  chame passar_para_humano com motivo começando por "TOPOU:" e um resumo curto (o que ele quer, objeções, o que já foi combinado).
+  Em mensagem_ao_lead, mande o link de contratação, se as instruções da campanha tiverem um, e avise que alguém do time
+  da {v['empresa_nome']} acompanha por aqui.
+- Preço, condições, prazos e links: use só os que estão na oferta e nas instruções da campanha. Nunca invente um link."""
     else:
         acao = """Etapa Ação e agendamento:
 - Para marcar a conversa, chame consultar_horarios e ofereça as duas sugestões. Quando o lead escolher, chame agendar_reuniao e confirme dia, hora e o link.

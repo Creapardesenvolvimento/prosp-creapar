@@ -64,32 +64,38 @@ def test_avisa_o_time_uma_vez(db, lead, evo):
     assert alertas.avisar_lead_para_time(db, lead) is False  # mesma passagem não avisa de novo
 
 
-def test_preparar_creapar(db):
+def test_preparar_creapar(db, monkeypatch):
     resumo = creapar.preparar(db)
     db.commit()
-    assert resumo["brafort_arquivada"] and resumo["cliente_criado"] and resumo["campanha_criada"]
+    assert resumo["brafort_arquivada"] and resumo["cliente_criado"]
+    assert resumo["campanhas_criadas"] == list(creapar.CAMPANHAS)
     assert db.scalar(select(Cliente).where(Cliente.nome == "Brafort10")).ativo is False
 
     with no_cliente(db, resumo["cliente_id"]):
         v = config_sistema.valores(db)
-        assert (v["empresa_nome"], v["acao_passar_para_time"]) == ("Creapar", True)
+        assert (v["empresa_nome"], v["acao_passar_para_time"], v["followup_dias"]) == ("BairroWeb", True, "1,3,7")
         assert "R$ 59" in v["campanha_oferta"]
         assert db.scalar(select(func.count()).select_from(Segmento)) == len(creapar.SEGMENTOS)
-        lead = Lead(nome="x", telefone="+5519999990009", categoria="Barbearia")
-        segmento = roteiros.segmento_por_palavras(db, "Barbearia")
-        assert segmento.nome == "Beleza e estética"
-        lead.segmento = segmento.nome
+        segmento = roteiros.segmento_por_palavras(db, "Pet Shop")
+        assert segmento.nome == "Pet"
+        lead = Lead(nome="x", telefone="+5519999990009", segmento=segmento.nome)
         etapas = roteiros.roteiro_do_lead(db, lead)["etapas"]
-        assert etapas["atencao"].startswith("Aqui é Júlia, da Creapar")
+        assert etapas["atencao"].startswith("Aqui é a Júlia, do BairroWeb")
         assert "{" not in "".join(etapas.values())
-        campanha = db.scalar(select(Campanha))
-        assert campanha.nome == creapar.NOME_CAMPANHA and campanha.status == "rascunho"
-        assert len(campanha.mensagens) == 3 and len(campanha.followups) == 3
-        assert "menos de R$ 2 por dia" in campanha.prompt_agente and "{" not in campanha.prompt_agente
+        pet = db.scalar(select(Campanha).where(Campanha.nome == "BairroWeb — Pet shops"))
+        assert pet.status == "rascunho" and len(pet.mensagens) == 3 and len(pet.followups) == 3
+        assert "bairroweb.com.br" in pet.prompt_agente and "{" not in pet.prompt_agente
+        assert "Link do modelo" not in pet.prompt_agente  # sem link publicado, nada de link inventado
 
+    # Com o link do modelo publicado, rodar de novo atualiza as instruções e não duplica nada.
+    monkeypatch.setitem(creapar.LINKS_MODELO, "Pet", "https://bairroweb.com.br/modelos/pet")
     de_novo = creapar.preparar(db)
     db.commit()
-    assert not (de_novo["brafort_arquivada"] or de_novo["cliente_criado"] or de_novo["campanha_criada"])
+    assert not (de_novo["brafort_arquivada"] or de_novo["cliente_criado"] or de_novo["campanhas_criadas"])
     with no_cliente(db, resumo["cliente_id"]):
-        assert db.scalar(select(func.count()).select_from(Campanha)) == 1
+        assert db.scalar(select(func.count()).select_from(Campanha)) == len(creapar.CAMPANHAS)
         assert db.scalar(select(func.count()).select_from(Segmento)) == len(creapar.SEGMENTOS)
+        pet = db.scalar(select(Campanha).where(Campanha.nome == "BairroWeb — Pet shops"))
+        db.refresh(pet)
+        assert "Link do modelo de site para Pet: https://bairroweb.com.br/modelos/pet" in pet.prompt_agente
+        assert len([m for m in pet.mensagens if m.ativa]) == 3 and len(pet.followups) == 3
